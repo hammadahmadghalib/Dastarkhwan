@@ -264,7 +264,7 @@
         return parsed.map(item => {
             const name = item.name || "Item";
             const variant = item.variant || item.variantLabel || "";
-            const qty = item.quantity || item.qty || 1;
+            const qty = Number(item.quantity || item.qty || 1) || 1;
             const price = Number(item.price || 0);
             return `<div class="item">
                 <strong>${escapeHTML(String(name))}</strong>
