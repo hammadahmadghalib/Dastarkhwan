@@ -739,19 +739,19 @@ placeOrderBtn.addEventListener('click', async () => {
     );
 
     try {
-        const insertPromise = supabase.from('orders').insert([orderData]).select().single();
+        const insertPromise = supabase.rpc('place_order', { details: orderData });
         const result = await Promise.race([insertPromise, timeoutPromise]);
 
         console.log('📥 Supabase response:', result);
 
         if (result.error) throw new Error(result.error.message || 'Database rejected the order.');
-        if (!result.data) throw new Error('Order was not saved. Check RLS policies on the orders table.');
+        if (!result.data) throw new Error('Order was not saved. Please try again.');
 
         // ---- SUCCESS ----
         try {
             localStorage.setItem(LAST_ORDER_ID_KEY, orderRef);
-            if (result.data && result.data.id) {
-                localStorage.setItem(ORDER_DB_ID_KEY, String(result.data.id));
+            if (result.data && result.data.tracking_token) {
+                localStorage.setItem(ORDER_DB_ID_KEY, result.data.tracking_token);
             }
         } catch (e) {}
 
@@ -1295,11 +1295,7 @@ function formatStatusLabel(status) {
 async function fetchOrderStatusById(dbId) {
     if (!dbId) return null;
     try {
-        const { data, error } = await supabase
-            .from('orders')
-            .select('id, status, created_at')
-            .eq('id', dbId)
-            .maybeSingle();
+        const { data, error } = await supabase.rpc('track_order', { token: dbId });
 
         if (error || !data) return null;
         return data;
@@ -1350,48 +1346,6 @@ async function checkOrderStatus() {
 function startOrderStatusPolling() {
     const dbId = getActiveOrderDbId();
     if (!dbId) return;
-
-    // ── 1. Supabase Realtime: instant updates ────────────────
-    if (statusRealtimeChannel) {
-        try { supabase.removeChannel(statusRealtimeChannel); } catch (e) {}
-    }
-
-    try {
-        statusRealtimeChannel = supabase
-            .channel('order-status-' + dbId)
-            .on(
-                'postgres_changes',
-                {
-                    event: 'UPDATE',
-                    schema: 'public',
-                    table: 'orders',
-                    filter: `id=eq.${dbId}`
-                },
-                (payload) => {
-                    const newStatus = payload?.new?.status;
-                    if (!newStatus) return;
-                    console.log('🔔 Realtime status update:', newStatus);
-
-                    if (lastKnownStatus !== newStatus) {
-                        const { emoji, msg } = statusToMessage(newStatus);
-                        showBrowserNotification(`${emoji} Dastarkhwan 804`, msg);
-                        showToast(msg, 'success');
-                        playStatusChime();   // ⬅️ ADDED: sound on realtime update too
-                        lastKnownStatus = newStatus;
-                    }
-
-                    updateLiveBadge(newStatus);
-                    if (trackModal && trackModal.classList.contains('active')) {
-                        applyStatusToTracker(newStatus);
-                    }
-                }
-            )
-            .subscribe((status) => {
-                console.log('📡 Realtime channel status:', status);
-            });
-    } catch (err) {
-        console.warn('Realtime subscription failed:', err);
-    }
 
     // ── 2. Polling fallback every 20s ────────────────────────
     if (statusPollTimer) clearInterval(statusPollTimer);
@@ -1540,13 +1494,10 @@ async function fetchLiveRiderLocation(orderDbId) {
     if (!lookupId) { mapEl.hidden = true; return; }
 
     try {
-        const { data, error } = await supabase
-            .from('order_locations')
-            .select('*')
-            .eq('order_id', String(lookupId))
-            .maybeSingle();
+        const tracked = await fetchOrderStatusById(lookupId);
+        const data = tracked && tracked.location;
 
-        if (error || !data) {
+        if (!data) {
             mapEl.hidden = true;
             return;
         }
@@ -1628,4 +1579,4 @@ function playStatusChime() {
     document.addEventListener('keydown', unlock, { once: true });
 })();
 
-console.log('🍽️ Dastarkhwan 804 loaded!');
+console.log('🍽️ Dastarkhwan 804 loaded!');
